@@ -5,7 +5,9 @@ use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Kraenkvisuell\StatamicBunnyCache\BunnyApi;
+use Kraenkvisuell\StatamicBunnyCache\WarmPage;
 use Statamic\Facades\Collection;
 use Statamic\Facades\Entry;
 use Statamic\Facades\StaticCache;
@@ -206,4 +208,77 @@ it('retries when bunny.net rate limits the purge', function () {
 
     Http::assertSentCount(2);
     Log::shouldNotHaveReceived('error');
+});
+
+it('queues a warm request for every page purged by URL', function () {
+    fakeBunny();
+    Queue::fake();
+    config(['queue.default' => 'redis', 'statamic.static_caching.warm_queue' => 'recache']);
+    $this->get('/plain')->assertOk();
+
+    StaticCache::driver()->invalidateUrls(['/about', '/pl*']);
+    defer()->invoke();
+
+    // the wildcard is purged as a prefix, the page it matched is re-warmed by its own URL
+    expect(purgedUrls())->toBe(['http://localhost/about', 'http://localhost/plain', 'http://localhost/pl*']);
+    Queue::assertPushedOn('recache', WarmPage::class, fn (WarmPage $job) => $job->url === 'http://localhost/about' && $job->delay === 5);
+    Queue::assertPushed(WarmPage::class, fn (WarmPage $job) => $job->url === 'http://localhost/plain');
+    Queue::assertPushed(WarmPage::class, 2);
+});
+
+it('warms nothing after purging all pages by tag or with a sync queue', function () {
+    Queue::fake();
+    fakeBunny();
+    config(['queue.default' => 'redis']);
+
+    StaticCache::driver()->invalidateUrls(['/about']);
+    StaticCache::flush();
+    defer()->invoke();
+
+    config(['queue.default' => 'sync']);
+    StaticCache::driver()->invalidateUrls(['/about']);
+    defer()->invoke();
+
+    Queue::assertNothingPushed();
+});
+
+it('warms nothing when the purge failed', function () {
+    Queue::fake();
+    Log::spy();
+    fakeBunny(Http::response(['Message' => 'Unauthorized'], 401));
+    config(['queue.default' => 'redis']);
+
+    StaticCache::driver()->invalidateUrls(['/about']);
+    defer()->invoke();
+
+    Queue::assertNothingPushed();
+});
+
+it('can be switched on or off explicitly', function () {
+    Queue::fake();
+    fakeBunny();
+    config(['queue.default' => 'sync', 'bunny-cache.rewarm.enabled' => 'true', 'bunny-cache.rewarm.queue' => 'pages']);
+
+    StaticCache::driver()->invalidateUrls(['/about']);
+    defer()->invoke();
+    Queue::assertPushedOn('pages', WarmPage::class);
+
+    config(['queue.default' => 'redis', 'bunny-cache.rewarm.enabled' => false]);
+    app()->forgetScopedInstances();
+    StaticCache::driver()->invalidateUrls(['/plain']);
+    defer()->invoke();
+    Queue::assertPushed(WarmPage::class, 1);
+});
+
+it('requests the page and retries on a server error', function () {
+    Http::fake([
+        'localhost/about' => Http::response('ok'),
+        'localhost/slow' => Http::response('', 504),
+    ]);
+
+    (new WarmPage('http://localhost/about'))->handle();
+    Http::assertSent(fn (Request $request) => $request->url() === 'http://localhost/about' && $request->hasHeader('User-Agent', 'statamic-bunny-cache warmer'));
+
+    expect(fn () => (new WarmPage('http://localhost/slow'))->handle())->toThrow(RuntimeException::class)
+        ->and((new WarmPage('http://localhost/slow'))->uniqueId())->toBe('http://localhost/slow');
 });
