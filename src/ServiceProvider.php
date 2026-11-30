@@ -34,9 +34,12 @@ class ServiceProvider extends AddonServiceProvider
             (int) config('bunny-cache.timeout', 10),
         ));
 
+        $this->app->bind(Rewarm::class, fn () => new Rewarm((array) config('bunny-cache.rewarm', [])));
+
         $this->app->scoped(PendingPurge::class, fn ($app) => new PendingPurge(
             $app->make(BunnyApi::class),
             (string) config('bunny-cache.tag'),
+            $app->make(Rewarm::class),
         ));
 
         $this->app->scoped(EdgeCacheableResponse::class, fn () => new EdgeCacheableResponse(

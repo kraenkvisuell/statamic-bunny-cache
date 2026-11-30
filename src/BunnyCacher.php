@@ -101,8 +101,8 @@ class BunnyCacher extends FileCacher
     }
 
     /**
-     * There is nothing to re-render on this server: purge the page and let
-     * the next visitor's request fill the edge again.
+     * There is nothing to re-render on this server: purge the page, then a
+     * queued request (Rewarm) fills the edge again.
      *
      * @param  string  $url
      * @param  string|null  $domain

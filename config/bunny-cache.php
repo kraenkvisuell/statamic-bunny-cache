@@ -55,4 +55,26 @@ return [
 
     'timeout' => (int) env('BUNNY_CACHE_TIMEOUT', 10),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Re-warming
+    |--------------------------------------------------------------------------
+    |
+    | After purging pages by URL (an editor saved an entry), request each of
+    | them again through the queue, so bunny.net has them before the next
+    | visitor does. On by default unless the queue connection is `sync`.
+    | The jobs go to Statamic's warm queue (static_caching.warm_queue and
+    | warm_queue_connection) unless set here, `delay` seconds after the
+    | purge. Purging all pages by tag warms nothing (use static:warm).
+    |
+    */
+
+    'rewarm' => [
+        'enabled' => env('BUNNY_CACHE_REWARM'),
+        'connection' => env('BUNNY_CACHE_REWARM_CONNECTION'),
+        'queue' => env('BUNNY_CACHE_REWARM_QUEUE'),
+        'delay' => (int) env('BUNNY_CACHE_REWARM_DELAY', 5),
+        'timeout' => (int) env('BUNNY_CACHE_REWARM_TIMEOUT', 60),
+    ],
+
 ];
