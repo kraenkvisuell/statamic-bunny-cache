@@ -65,7 +65,7 @@ return [
     | visitor does. On by default unless the queue connection is `sync`.
     | The jobs go to Statamic's warm queue (static_caching.warm_queue and
     | warm_queue_connection) unless set here, `delay` seconds after the
-    | purge. Purging all pages by tag warms nothing (use static:warm).
+    | purge. Purging all pages by tag warms the whole site (see `warm`).
     |
     */
 
@@ -75,6 +75,38 @@ return [
         'queue' => env('BUNNY_CACHE_REWARM_QUEUE'),
         'delay' => (int) env('BUNNY_CACHE_REWARM_DELAY', 5),
         'timeout' => (int) env('BUNNY_CACHE_REWARM_TIMEOUT', 60),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Warming the whole site
+    |--------------------------------------------------------------------------
+    |
+    | `php please bunny:warm` requests every page (with --queue: queues one
+    | request per page on the rewarm queue), the pages most visitors land on
+    | first. `order` lists them in tiers; every other page Statamic knows
+    | follows. A URL is warmed once, in the first tier that lists it.
+    |
+    |   '/'                           a path, below every site's root
+    |   '/blog/*'                     every known URL below the prefix
+    |   'collection:pages'            a collection in tree (or sort) order
+    |   'links:/'                     the links on that page, top to bottom
+    |   'links:/ nav'                 … only those inside <nav>
+    |   'links:/clients/*'            … on every matching page, in tier order
+    |   '{entry:is_contact_page}'     the URL of every entry with that field set,
+    |                                 also inside a rule: 'links:{entry:…}'
+    |   App\Warm\Featured::class      an invokable class returning URLs or paths
+    |
+    | After all pages were purged by tag (a flush, `static:clear`), `delay`
+    | seconds later the site is warmed this way through the queue, once per
+    | burst. On by default unless the queue connection is `sync`.
+    |
+    */
+
+    'warm' => [
+        'order' => [],
+        'after_flush' => env('BUNNY_CACHE_WARM_AFTER_FLUSH'),
+        'delay' => (int) env('BUNNY_CACHE_WARM_DELAY', 15),
     ],
 
 ];
