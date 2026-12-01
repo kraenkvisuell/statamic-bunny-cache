@@ -7,6 +7,7 @@ use Kraenkvisuell\StatamicBunnyCache\WarmPage;
 use Kraenkvisuell\StatamicBunnyCache\WarmSite;
 use Statamic\Facades\Collection;
 use Statamic\Facades\Entry;
+use Statamic\StaticCaching\WarmableUrls;
 
 class FeaturedProjects
 {
@@ -85,9 +86,12 @@ it('orders the pages by the configured rules and warms the rest after them', fun
         // every client page read in the order of the tiers so far
         ->and($tiers['links:/clients/*'])->toBe(['/projects/gamma', '/projects/beta', '/projects/alpha', '/projects/zeta'])
         ->and($tiers[FeaturedProjects::class])->toBe([])
-        ->and($tiers['rest'])->not->toContain('/draft', '/', '/projects/zeta')
-        ->and($tiers['rest'])->toContain('/about', '/plain');
+        ->and($tiers['rest'])->not->toContain('/draft', '/', '/projects/zeta');
 });
+
+it('warms custom routes too where Statamic lists them', function () {
+    expect(warmTiers([])['rest'])->toContain('/about', '/plain', '/agency');
+})->skip(! class_exists(WarmableUrls::class), 'Statamic before WarmableUrls knows only entry URLs.');
 
 it('takes collections in their sort order and a missing flag as nothing', function () {
     $tiers = warmTiers(['{entry:is_contact_page}', 'collection:clients', 'collection:nope']);
