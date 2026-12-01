@@ -9,7 +9,7 @@ Instead of writing pages to `public/static` and serving them with nginx rewrite 
 - `{{ nocache }}` regions and CSRF tokens work exactly like Statamic's full measure caching: the cached page contains placeholders, and a small script fetches the per-visitor parts from your server.
 - No nginx config, no `public/static` folder, no files on the server.
 
-- After purging pages by URL, the addon requests each of them again through your queue, so bunny.net has them before the next visitor does (see [Re-warming](#re-warming)).
+- After purging pages by URL, the addon requests each of them again through your queue, so bunny.net has them before the next visitor does (see [Re-warming](#re-warming)). After purging all pages, it warms the whole site, the pages most visitors land on first (see [Warming the whole site](#warming-the-whole-site)).
 
 All purges of one request, command or queued job are collected and sent once, after the response has gone out, so saving in the CP stays fast. This also works in apps upgraded from Laravel 10 that still have an `app/Http/Kernel.php` without Laravel's `InvokeDeferredCallbacks` middleware. A failing purge is logged and never breaks a save.
 
@@ -47,6 +47,8 @@ Optional settings (publish the config with `php artisan vendor:publish --tag=bun
 | `BUNNY_CACHE_REWARM_CONNECTION`, `BUNNY_CACHE_REWARM_QUEUE` | Statamic's `warm_queue_connection` / `warm_queue` | Where the warm jobs go. |
 | `BUNNY_CACHE_REWARM_DELAY` | `5` | Seconds between the purge and the warm request. |
 | `BUNNY_CACHE_REWARM_TIMEOUT` | `60` | Timeout of a warm request in seconds. |
+| `BUNNY_CACHE_WARM_AFTER_FLUSH` | on unless the queue is `sync` | Warm the whole site after all pages were purged (see below). |
+| `BUNNY_CACHE_WARM_DELAY` | `15` | Seconds between purging all pages and warming the site. |
 
 ## Pull zone settings
 
@@ -101,8 +103,9 @@ In the deploy script, after building the frontend:
 ```bash
 php artisan config:cache
 php please static:clear   # purges all pages at bunny.net (cached HTML points to the old CSS/JS)
-php please static:warm    # optional: fills the cache again through bunny.net
 ```
+
+The purge queues a warm of the whole site (`bunny:warm --queue`) 15 seconds later, so there's no `static:warm` to add. Without a queue worker, run `php please bunny:warm` instead.
 
 ### Switching from Statamic's file cache
 
@@ -119,8 +122,41 @@ A purge alone leaves the page cold: the next visitor waits for PHP to render it.
 - It needs a queue worker. With the `sync` connection it's off by default: the requests would hold up the save, and the delay that gives bunny.net time to finish the purge is ignored. Set `BUNNY_CACHE_REWARM=true` to force it.
 - The jobs go to Statamic's `static_caching.warm_queue` (and `warm_queue_connection`), the queue Statamic's own re-caching uses, unless `BUNNY_CACHE_REWARM_QUEUE` says otherwise.
 - A wildcard purge (`/blog/*`) is sent as a prefix purge; Statamic expands it to the URLs it knows first, and those are re-warmed one by one.
-- Purging all pages by tag (`static:clear`, a flush) warms nothing: that's thousands of pages, and the order matters. Run `php please static:warm --queue` (or your own warm command) after it.
+- Purging all pages by tag (`static:clear`, a flush) warms the whole site instead, in your order (next section).
 - A job that gets a server error (bunny.net answers a slow first render with a 504) tries again a minute later, up to three times. Only one job per URL waits at a time.
+
+## Warming the whole site
+
+`php please bunny:warm` requests every page Statamic knows (published entries, and on Statamic versions that have them taxonomies, terms and custom routes), the pages most visitors land on first. With `--queue` it queues one request per page on the warm queue, in that order; a single queue worker works them off in it. `--dry-run` lists the pages by tier, `--insecure` skips SSL verification.
+
+After all pages were purged by tag (a flush, `static:clear`), the addon queues `bunny:warm --queue` itself, `BUNNY_CACHE_WARM_DELAY` seconds later and once for a burst of flushes. It needs a queue worker; with the `sync` connection it's off unless `BUNNY_CACHE_WARM_AFTER_FLUSH=true`. Sites that warm with their own command after a flush set it to `false`.
+
+The order is set per site in the published config (`config/bunny-cache.php`), as tiers. A URL is warmed once, in the first tier that lists it; every other page follows, sorted.
+
+```php
+'warm' => [
+    'order' => [
+        '/',                                  // the home page (of every site)
+        '{entry:is_references_page}',         // the entry with this field set
+        'collection:pages',                   // the pages in tree order
+        'links:{entry:is_references_page}',   // the pages linked there, top to bottom
+        'links:/clients/*',                   // the pages linked on every client page, in the order above
+    ],
+],
+```
+
+| Rule | Pages |
+| --- | --- |
+| `/about`, `https://example.com/about` | that page; a path is taken below every site's root |
+| `/blog/*` | every known page below the prefix: those already in a tier first, in that order, then sorted |
+| `collection:blog` | the collection's published entries, in tree order or by its sort field |
+| `links:/` | the known pages linked on that page, in document order (links to files, the CP, mail addresses and other sites are left out) |
+| `links:/ nav` | … only links inside that element (an XPath element name) |
+| `links:/clients/*` | … on every matching page, in the order of the tiers so far |
+| `{entry:field}` | the URL of every published entry whose `field` is truthy; works inside any rule (`links:{entry:is_contact_page}`) |
+| `App\Warm\Featured::class` | an invokable class returning URLs or paths, for anything else |
+
+`links:` reads the page over HTTP, through the pull zone if that's your `APP_URL`, so the pages it reads are warm afterwards.
 
 ## Commands
 
@@ -128,6 +164,7 @@ A purge alone leaves the page cold: the next visitor waits for PHP to render it.
 php please bunny:purge                          # purge all pages (by tag)
 php please bunny:purge https://example.com/about https://example.com/blog/*
 php please bunny:purge --zone                   # purge the whole pull zone, assets included
+php please bunny:warm [--queue] [--dry-run]     # warm every page, in the configured order
 php please bunny:check [--fix]
 ```
 
@@ -139,7 +176,7 @@ The `bunny` cacher extends Statamic's `FileCacher`, because Statamic adds the no
 
 - **Caching a page** records the URL in Statamic's URL list (so invalidation rules work as usual) and marks the response. Right before it is sent, the response gets the edge cache headers, loses its cookies, and its content becomes the version Statamic would have written to the cache file, with nocache and CSRF placeholders. (Since Statamic 6.3.2 Statamic sends that version to the first visitor anyway; before, the first visitor's own nocache regions and CSRF token were in it, and the addon takes care of that.)
 - **Serving a page** never happens on the server: PHP renders every miss, bunny.net serves every hit.
-- **Invalidating** a URL purges it (plus its query string variants Statamic knows about) and queues a warm request for it; wildcards become bunny.net prefix purges; flushing the cache purges the cache tag. "Refreshing" (background recache) purges and re-warms the same way.
+- **Invalidating** a URL purges it (plus its query string variants Statamic knows about) and queues a warm request for it; wildcards become bunny.net prefix purges; flushing the cache purges the cache tag and queues a warm of the whole site. "Refreshing" (background recache) purges and re-warms the same way.
 
 ## Things to know
 

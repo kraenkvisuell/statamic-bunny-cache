@@ -6,6 +6,7 @@ use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Support\Facades\Event;
 use Kraenkvisuell\StatamicBunnyCache\Console\CheckCommand;
 use Kraenkvisuell\StatamicBunnyCache\Console\PurgeCommand;
+use Kraenkvisuell\StatamicBunnyCache\Console\WarmCommand;
 use Statamic\Providers\AddonServiceProvider;
 use Statamic\StaticCaching\StaticCacheManager;
 
@@ -14,6 +15,7 @@ class ServiceProvider extends AddonServiceProvider
     protected $commands = [
         CheckCommand::class,
         PurgeCommand::class,
+        WarmCommand::class,
     ];
 
     public function register(): void
@@ -34,7 +36,7 @@ class ServiceProvider extends AddonServiceProvider
             (int) config('bunny-cache.timeout', 10),
         ));
 
-        $this->app->bind(Rewarm::class, fn () => new Rewarm((array) config('bunny-cache.rewarm', [])));
+        $this->app->bind(Rewarm::class, fn () => new Rewarm((array) config('bunny-cache.rewarm', []), (array) config('bunny-cache.warm', [])));
 
         $this->app->scoped(PendingPurge::class, fn ($app) => new PendingPurge(
             $app->make(BunnyApi::class),

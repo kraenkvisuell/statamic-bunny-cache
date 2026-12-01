@@ -27,7 +27,7 @@ class WarmPage implements ShouldBeUniqueUntilProcessing, ShouldQueue
     /** The lock expires, so a job lost without running never blocks the URL for good. */
     public int $uniqueFor = 3600;
 
-    public function __construct(public string $url, public int $requestTimeout = 60) {}
+    public function __construct(public string $url, public int $requestTimeout = 60, public bool $verify = true) {}
 
     public function uniqueId(): string
     {
@@ -37,6 +37,7 @@ class WarmPage implements ShouldBeUniqueUntilProcessing, ShouldQueue
     public function handle(): void
     {
         $response = Http::timeout($this->requestTimeout)
+            ->withOptions(['verify' => $this->verify])
             ->withHeaders(['User-Agent' => 'statamic-bunny-cache warmer'])
             ->get($this->url);
 

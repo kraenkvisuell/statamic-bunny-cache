@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Kraenkvisuell\StatamicBunnyCache\BunnyApi;
 use Kraenkvisuell\StatamicBunnyCache\WarmPage;
+use Kraenkvisuell\StatamicBunnyCache\WarmSite;
 use Statamic\Facades\Collection;
 use Statamic\Facades\Entry;
 use Statamic\Facades\StaticCache;
@@ -226,17 +227,36 @@ it('queues a warm request for every page purged by URL', function () {
     Queue::assertPushed(WarmPage::class, 2);
 });
 
-it('warms nothing after purging all pages by tag or with a sync queue', function () {
+it('warms the whole site once, a little later, after purging all pages by tag', function () {
     Queue::fake();
     fakeBunny();
-    config(['queue.default' => 'redis']);
+    config(['queue.default' => 'redis', 'statamic.static_caching.warm_queue' => 'recache']);
 
+    // a flush wins over the URLs purged in the same request: no single page is warmed
     StaticCache::driver()->invalidateUrls(['/about']);
     StaticCache::flush();
     defer()->invoke();
 
+    StaticCache::flush();
+    defer()->invoke();
+
+    Queue::assertNotPushed(WarmPage::class);
+    Queue::assertPushedOn('recache', WarmSite::class, fn (WarmSite $job) => $job->delay === 15);
+    Queue::assertPushed(WarmSite::class, 1);
+});
+
+it('warms nothing with a sync queue or with warming after a flush switched off', function () {
+    Queue::fake();
+    fakeBunny();
+
     config(['queue.default' => 'sync']);
     StaticCache::driver()->invalidateUrls(['/about']);
+    StaticCache::flush();
+    defer()->invoke();
+
+    config(['queue.default' => 'redis', 'bunny-cache.warm.after_flush' => false]);
+    app()->forgetScopedInstances();
+    StaticCache::flush();
     defer()->invoke();
 
     Queue::assertNothingPushed();

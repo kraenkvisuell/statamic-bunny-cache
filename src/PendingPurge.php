@@ -10,7 +10,8 @@ use function Illuminate\Support\defer;
 /**
  * Collects everything Statamic invalidates during one request, command or
  * queued job, and purges it at bunny.net once, after the response is sent.
- * Pages purged by URL are then warmed again through the queue (Rewarm).
+ * Pages purged by URL are then warmed again through the queue, and after all pages
+ * were purged the whole site, in the configured order (Rewarm).
  */
 class PendingPurge
 {
@@ -85,12 +86,10 @@ class PendingPurge
             return;
         }
 
-        if (! $everything) {
-            try {
-                $this->rewarm?->urls($urls);
-            } catch (Throwable $e) {
-                Log::error('Bunny cache: queueing the warm requests failed: '.$e->getMessage(), ['urls' => $urls]);
-            }
+        try {
+            $everything ? $this->rewarm?->site() : $this->rewarm?->urls($urls);
+        } catch (Throwable $e) {
+            Log::error('Bunny cache: queueing the warm requests failed: '.$e->getMessage(), ['urls' => $everything ? ['tag:'.$this->tag] : $urls]);
         }
     }
 
