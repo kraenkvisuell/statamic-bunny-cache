@@ -8,6 +8,8 @@ Statamic addon `kraenkvisuell/statamic-bunny-cache` (namespace `Kraenkvisuell\St
 - `vendor/bin/pest --filter="purges a wildcard"`: single test
 - `composer lint`: fix formatting
 
+Pest is `^4.0||^5.0` on purpose: Pest 5 needs PHP 8.4 and Symfony 8 (Laravel 12 is on Symfony 7), so PHP 8.3 and Laravel 12 run on Pest 4 (PHPUnit 12) and the rest on Pest 5 (PHPUnit 13). Tests must work on both. `composer.lock` is not committed.
+
 ## Architecture
 
 - `ServiceProvider` registers the `bunny` driver on `StaticCacheManager` (and the strategy config if missing), the `BunnyApi` singleton, the scoped `PendingPurge` and `EdgeCacheableResponse`, the two `please` commands, and a `RequestHandled` listener.
